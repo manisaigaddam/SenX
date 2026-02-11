@@ -1,0 +1,120 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #08080c;
+  --surface: #0e0e14;
+  --card: #12121c;
+  --border: #1c1c2e;
+  --text: #c8c8d4;
+  --muted: #6b6b80;
+  --orange: #ff6b35;
+  --coral: #ff4757;
+  --lime: #a3e635;
+  --mint: #34d399;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection { background: rgba(255, 107, 53, 0.3); color: #fff; }
+
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2a2a3a; border-radius: 2px; }
+
+/* ─── Terminal block ─── */
+.terminal {
+  background: #0a0a10;
+  border: 1px solid #1a1a2a;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.terminal-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  background: #0e0e16;
+  border-bottom: 1px solid #1a1a2a;
+}
+.terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+.terminal-body {
+  padding: 16px 18px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #8a8a9a;
+  overflow-x: auto;
+}
+
+/* ─── Card ─── */
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.card:hover { border-color: #2a2a44; }
+
+/* ─── Gradient accents ─── */
+.accent-bar {
+  height: 2px;
+  background: linear-gradient(90deg, var(--orange), var(--coral), transparent);
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: 'JetBrains Mono', monospace;
+  letter-spacing: 0.02em;
+}
+
+/* ─── Marquee ticker ─── */
+@keyframes scroll-left {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+.ticker-track {
+  display: flex;
+  gap: 40px;
+  animation: scroll-left 30s linear infinite;
+  width: max-content;
+}
+
+/* ─── Pulse ring ─── */
+@keyframes ping-slow {
+  0% { transform: scale(1); opacity: 0.5; }
+  75%, 100% { transform: scale(2); opacity: 0; }
+}
+.ping-slow { animation: ping-slow 2s cubic-bezier(0, 0, 0.2, 1) infinite; }
+
+/* ─── Border gradient (used sparingly) ─── */
+.border-gradient {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--card), var(--card)) padding-box,
+    linear-gradient(135deg, #ff6b3530, #a3e63530) border-box;
+  border-radius: 12px;
+}
+
+/* ─── Section divider ─── */
+.divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #1c1c2e 20%, #1c1c2e 80%, transparent);
+}

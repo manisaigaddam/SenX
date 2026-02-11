@@ -3,33 +3,11 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { FadeIn, StaggerContainer, StaggerItem } from "@/components/AnimatedSection";
 import { useState, useEffect } from "react";
-
-const mockTrades = [
-  { buyer: "0x8f3a...c2e1", seller: "0xab12...9f34", type: "temperature", price: "0.0005", time: "2m ago", verified: true },
-  { buyer: "0x1d4e...8b7a", seller: "0xab12...9f34", type: "bundle", price: "0.001", time: "5m ago", verified: true },
-  { buyer: "0x5c92...1f06", seller: "0xcd78...3e21", type: "pressure", price: "0.0005", time: "12m ago", verified: true },
-  { buyer: "0x2e7b...4d89", seller: "0xab12...9f34", type: "altitude", price: "0.0005", time: "18m ago", verified: true },
-  { buyer: "0x9a3f...7c52", seller: "0xef56...1a43", type: "bundle", price: "0.001", time: "24m ago", verified: true },
-  { buyer: "0x6b1d...3e98", seller: "0xcd78...3e21", type: "temperature", price: "0.0005", time: "31m ago", verified: false },
-  { buyer: "0x4f8c...2a71", seller: "0xab12...9f34", type: "pressure", price: "0.0005", time: "45m ago", verified: true },
-  { buyer: "0x7d5e...9f14", seller: "0xef56...1a43", type: "temperature", price: "0.0005", time: "1h ago", verified: true },
-];
-
-const stats = [
-  { label: "sensors", value: "12", sub: "registered" },
-  { label: "trades", value: "847", sub: "completed" },
-  { label: "volume", value: "2.4", sub: "MON total" },
-  { label: "uptime", value: "99.2", sub: "% verified" },
-];
-
-const ticker = [
-  "temperature 28.5°C > 0xab12 > 0.0005 MON",
-  "bundle (3 types) > 0xcd78 > 0.001 MON",
-  "pressure 101325 Pa > 0xef56 > 0.0005 MON",
-  "altitude 420m > 0xab12 > 0.0005 MON",
-  "temperature 31.2°C > 0xcd78 > 0.0005 MON",
-  "bundle (3 types) > 0xab12 > 0.001 MON",
-];
+import { ethers } from "ethers";
+import {
+  CHAIN_ID, RPC_URL, SENSOR_REGISTRY, REPUTATION_CONTRACT,
+  REGISTRY_ABI, REPUTATION_ABI,
+} from "@/lib/contracts";
 
 function LiveClock() {
   const [time, setTime] = useState("");
@@ -44,12 +22,104 @@ function LiveClock() {
 }
 
 export default function Home() {
+  const [sensors, setSensors] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchOnChainData();
+  }, []);
+
+  async function fetchOnChainData() {
+    try {
+      const network = { name: "monad-testnet", chainId: CHAIN_ID };
+      const provider = new ethers.JsonRpcProvider(RPC_URL, network);
+      const registry = new ethers.Contract(SENSOR_REGISTRY, REGISTRY_ABI, provider);
+      const rep = new ethers.Contract(REPUTATION_CONTRACT, REPUTATION_ABI, provider);
+
+      let sellers = [];
+      try {
+        sellers = await registry.getActiveSellers();
+      } catch {
+        try {
+          const count = await registry.getSellerCount();
+          for (let i = 0; i < Number(count); i++) {
+            sellers.push(await registry.getSellerByIndex(i));
+          }
+        } catch { sellers = []; }
+      }
+
+      const data = await Promise.all(
+        sellers.map(async (addr) => {
+          try {
+            const s = await registry.getSensor(addr);
+            let avgRating = 0, reviewCount = 0;
+            try {
+              avgRating = await rep.getAverageRating(addr);
+              reviewCount = await rep.getReviewCount(addr);
+            } catch {}
+            return {
+              owner: s[0],
+              endpoint: s[1],
+              sensorTypes: s[2],
+              location: s[3],
+              lat: Number(s[4]) / 1e6,
+              lng: Number(s[5]) / 1e6,
+              priceReading: ethers.formatEther(s[6]),
+              priceBundle: ethers.formatEther(s[7]),
+              deviceKeyHash: s[8],
+              active: s[9],
+              registeredAt: new Date(Number(s[10]) * 1000),
+              updatedAt: new Date(Number(s[11]) * 1000),
+              avgRating: Number(avgRating),
+              reviewCount: Number(reviewCount),
+            };
+          } catch { return null; }
+        })
+      );
+      setSensors(data.filter(Boolean));
+    } catch (err) {
+      console.error("Failed to fetch on-chain data:", err);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // ─── Derive real stats ───
+  const activeSensors = sensors.filter(s => s.active);
+  const allTypes = [...new Set(sensors.flatMap(s => s.sensorTypes.split(",").map(t => t.trim())))];
+  const uniqueLocations = [...new Set(sensors.map(s => s.location))];
+  const totalReviews = sensors.reduce((sum, s) => sum + s.reviewCount, 0);
+
+  const stats = [
+    { label: "sensors", value: loading ? "..." : String(sensors.length), sub: "registered" },
+    { label: "active", value: loading ? "..." : String(activeSensors.length), sub: "live now" },
+    { label: "types", value: loading ? "..." : String(allTypes.length), sub: "data types" },
+    { label: "reviews", value: loading ? "..." : String(totalReviews), sub: "on-chain" },
+  ];
+
+  // ─── Derive real ticker from sensors ───
+  const tickerItems = sensors.length > 0
+    ? sensors.flatMap(s => {
+        const types = s.sensorTypes.split(",").map(t => t.trim());
+        const items = types.map(t =>
+          `${t} > ${s.owner.slice(0, 6)}...${s.owner.slice(-4)} > ${s.priceReading} MON`
+        );
+        items.push(`bundle (${types.length} types) > ${s.owner.slice(0, 6)}...${s.owner.slice(-4)} > ${s.priceBundle} MON`);
+        return items;
+      })
+    : ["waiting for sensors to register on-chain..."];
+
+  // ─── Recent sensors sorted by registration date ───
+  const recentSensors = [...sensors]
+    .sort((a, b) => b.registeredAt - a.registeredAt)
+    .slice(0, 8);
+
   return (
     <div>
       {/* ─── Live ticker bar ─── */}
       <div className="bg-base-900 border-b border-base-700/40 overflow-hidden py-2">
         <div className="ticker-track">
-          {[...ticker, ...ticker].map((t, i) => (
+          {[...tickerItems, ...tickerItems].map((t, i) => (
             <span key={i} className="text-[10px] font-mono text-base-500 whitespace-nowrap flex items-center gap-2">
               <span className="w-1 h-1 rounded-full bg-neon-orange" />
               {t}
@@ -111,7 +181,7 @@ export default function Home() {
             </div>
           </FadeIn>
 
-          {/* Stats row */}
+          {/* Stats row — real from blockchain */}
           <FadeIn delay={0.2}>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-16">
               {stats.map((s, i) => (
@@ -233,14 +303,14 @@ export default function Home() {
 
       <div className="divider" />
 
-      {/* ─── Recent Trades ─── */}
+      {/* ─── Registered Sensors (real on-chain data) ─── */}
       <section className="py-20">
         <div className="max-w-6xl mx-auto px-5">
           <FadeIn>
             <div className="flex items-center justify-between mb-8">
               <div>
-                <p className="text-[10px] font-mono text-neon-orange uppercase tracking-wider mb-2">live feed</p>
-                <h2 className="text-2xl sm:text-3xl font-bold text-white">Recent Trades</h2>
+                <p className="text-[10px] font-mono text-neon-orange uppercase tracking-wider mb-2">on-chain registry</p>
+                <h2 className="text-2xl sm:text-3xl font-bold text-white">Registered Sensors</h2>
               </div>
               <Link href="/marketplace" className="text-xs font-mono text-base-500 hover:text-neon-orange transition-colors">
                 view all →
@@ -249,44 +319,66 @@ export default function Home() {
           </FadeIn>
 
           <FadeIn delay={0.05}>
-            <div className="card overflow-hidden">
-              <div className="grid grid-cols-12 gap-2 px-5 py-3 border-b border-base-700/50 text-[10px] font-mono text-base-600 uppercase tracking-wider">
-                <div className="col-span-2">buyer</div>
-                <div className="col-span-2">seller</div>
-                <div className="col-span-2">type</div>
-                <div className="col-span-2">price</div>
-                <div className="col-span-2">status</div>
-                <div className="col-span-2 text-right">time</div>
+            {loading ? (
+              <div className="card p-8 text-center">
+                <p className="font-mono text-sm text-base-500 animate-pulse">fetching from SensorRegistry...</p>
+                <p className="text-[10px] font-mono text-base-600 mt-1">{SENSOR_REGISTRY.slice(0, 10)}...{SENSOR_REGISTRY.slice(-6)}</p>
               </div>
-
-              {mockTrades.map((trade, i) => (
-                <div
-                  key={i}
-                  className="grid grid-cols-12 gap-2 px-5 py-3 border-b border-base-700/20 hover:bg-base-800/30 transition-colors items-center"
-                >
-                  <div className="col-span-2 font-mono text-xs text-base-500">{trade.buyer}</div>
-                  <div className="col-span-2 font-mono text-xs text-base-500">{trade.seller}</div>
-                  <div className="col-span-2">
-                    <span className={`tag text-[10px] ${
-                      trade.type === "bundle"
-                        ? "bg-neon-mint/10 text-neon-mint border border-neon-mint/20"
-                        : "bg-base-800 text-base-500 border border-base-700"
-                    }`}>
-                      {trade.type}
-                    </span>
-                  </div>
-                  <div className="col-span-2 font-mono text-xs text-neon-orange">{trade.price} MON</div>
-                  <div className="col-span-2">
-                    {trade.verified ? (
-                      <span className="tag bg-neon-lime/10 text-neon-lime border border-neon-lime/20 text-[10px]">verified</span>
-                    ) : (
-                      <span className="tag bg-neon-coral/10 text-neon-coral border border-neon-coral/20 text-[10px]">unverified</span>
-                    )}
-                  </div>
-                  <div className="col-span-2 text-right font-mono text-[10px] text-base-600">{trade.time}</div>
+            ) : recentSensors.length > 0 ? (
+              <div className="card overflow-hidden">
+                <div className="grid grid-cols-12 gap-2 px-5 py-3 border-b border-base-700/50 text-[10px] font-mono text-base-600 uppercase tracking-wider">
+                  <div className="col-span-2">seller</div>
+                  <div className="col-span-2">location</div>
+                  <div className="col-span-2">types</div>
+                  <div className="col-span-2">reading</div>
+                  <div className="col-span-2">status</div>
+                  <div className="col-span-2 text-right">registered</div>
                 </div>
-              ))}
-            </div>
+
+                {recentSensors.map((sensor, i) => (
+                  <div
+                    key={sensor.owner}
+                    className="grid grid-cols-12 gap-2 px-5 py-3 border-b border-base-700/20 hover:bg-base-800/30 transition-colors items-center"
+                  >
+                    <div className="col-span-2 font-mono text-xs text-base-500">
+                      {sensor.owner.slice(0, 6)}...{sensor.owner.slice(-4)}
+                    </div>
+                    <div className="col-span-2 font-mono text-xs text-white truncate">{sensor.location}</div>
+                    <div className="col-span-2">
+                      <div className="flex flex-wrap gap-0.5">
+                        {sensor.sensorTypes.split(",").slice(0, 2).map(t => (
+                          <span key={t} className="tag text-[9px] bg-base-800 text-base-500 border border-base-700">
+                            {t.trim()}
+                          </span>
+                        ))}
+                        {sensor.sensorTypes.split(",").length > 2 && (
+                          <span className="text-[9px] text-base-600">+{sensor.sensorTypes.split(",").length - 2}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="col-span-2 font-mono text-xs text-neon-orange">{sensor.priceReading} MON</div>
+                    <div className="col-span-2">
+                      {sensor.active ? (
+                        <span className="tag bg-neon-lime/10 text-neon-lime border border-neon-lime/20 text-[10px]">live</span>
+                      ) : (
+                        <span className="tag bg-neon-coral/10 text-neon-coral border border-neon-coral/20 text-[10px]">offline</span>
+                      )}
+                    </div>
+                    <div className="col-span-2 text-right font-mono text-[10px] text-base-600">
+                      {sensor.registeredAt.toLocaleDateString()}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="card p-8 text-center">
+                <p className="font-mono text-sm text-base-600 mb-2">no sensors registered yet</p>
+                <p className="text-xs text-base-600">be the first —</p>
+                <Link href="/seller" className="text-xs font-mono text-neon-orange hover:underline mt-1 inline-block">
+                  register your ESP32 →
+                </Link>
+              </div>
+            )}
           </FadeIn>
         </div>
       </section>
@@ -365,10 +457,10 @@ export default function Home() {
 
               <div className="mt-6 pt-4 border-t border-base-700/50 flex flex-col sm:flex-row justify-between items-center gap-2">
                 <span className="text-[10px] font-mono text-base-600">
-                  SensorRegistry: 0x835e...8F7c | Reputation: 0x2b74...2062
+                  SensorRegistry: {SENSOR_REGISTRY.slice(0, 6)}...{SENSOR_REGISTRY.slice(-4)} | Reputation: {REPUTATION_CONTRACT.slice(0, 6)}...{REPUTATION_CONTRACT.slice(-4)}
                 </span>
                 <span className="text-[10px] font-mono text-base-600">
-                  chain_id: 10143
+                  chain_id: {CHAIN_ID}
                 </span>
               </div>
             </div>

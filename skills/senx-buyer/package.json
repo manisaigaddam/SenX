@@ -1,0 +1,9 @@
+{
+  "name": "senx-buyer",
+  "version": "1.0.0",
+  "description": "SenX Buyer Agent — discover sensors, buy data via x402, rate sellers",
+  "dependencies": {
+    "ethers": "^6.9.0",
+    "dotenv": "^16.3.1"
+  }
+}
